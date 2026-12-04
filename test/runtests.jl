@@ -2,6 +2,11 @@ using Test
 using JuNe
 using JuNe: VectorType, Vec3, Scalar
 using CUDA
+using KernelAbstractions
+# AMD GPUs: AMDGPU is a weak dependency of JuNe, loadable where the environment adds it (env/amd)
+if Base.find_package("AMDGPU") !== nothing
+    using AMDGPU
+end
 
 # A 1D chain of n cells: internal face f (zero-based) joins cell f and cell f+1, the two boundary
 # faces belong to cell 0 and cell n-1. The CSR addressing is what NeoN hands to JuNe: rowOffs per
@@ -102,12 +107,14 @@ batchArgs(c) = (c.nBatches, c.batchSegments, c.batchFaces)
         @test again.RHS == batched.RHS
     end
 
-    if CUDA.functional()
-        @testset "gpu equals the face-based assembly" begin
+    backend = try JuNe.gpu() catch; nothing end  # the functional GPU, NVIDIA or AMD
+    if backend !== nothing
+        @testset "gpu equals the face-based assembly ($(nameof(typeof(backend))))" begin
             gpu = chainInputs(n)
-            dev = Dict(k => CuArray(v isa VectorType ? v.data : v) for (k, v) in pairs(gpu) if v isa Union{AbstractVector, VectorType})
+            todev(x) = copyto!(KernelAbstractions.allocate(backend, eltype(x), length(x)), x)
+            dev = Dict(k => todev(v isa VectorType ? v.data : v) for (k, v) in pairs(gpu) if v isa Union{AbstractVector, VectorType})
             ptr(x) = Ptr{Cvoid}(UInt(pointer(x)))
-            devBatches = Dict(k => CuArray(v) for (k, v) in pairs(batches) if v isa AbstractVector)
+            devBatches = Dict(k => todev(v) for (k, v) in pairs(batches) if v isa AbstractVector)
             JuNe.assemble_batched_gpu(
                 gpu.numInteriorFaces, ptr(dev[:owner]), ptr(dev[:neighbour]), ptr(dev[:diagOffs]),
                 ptr(dev[:ownOffs]), ptr(dev[:neiOffs]), ptr(dev[:rowOffs]), VectorType{Vec3}(ptr(dev[:vals])),
@@ -123,6 +130,6 @@ batchArgs(c) = (c.nBatches, c.batchSegments, c.batchFaces)
             @test Array(dev[:RHS]) ≈ reference.RHS atol = 1e-12
         end
     else
-        @info "CUDA not functional: skipping the GPU test"
+        @info "no functional GPU: skipping the GPU test"
     end
 end

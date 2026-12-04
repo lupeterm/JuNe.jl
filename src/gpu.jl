@@ -4,7 +4,8 @@ using Atomix
 using StaticArrays
 
 # NeoN hands the matrix values over as a VectorType around the raw device pointer; this makes it a
-# VectorType around a CuArray of n entries times the components of the value type
+# VectorType around a device array (of the selected GPU, see ptrToGpu) of n entries times the
+# components of the value type
 wrapGpu(w::VectorType{T}, n, FT = Float64) where {T} = VectorType{T}(ptrToGpu(w.data, n * ncomp(T), FT))
 
 # the inputs of an operator that is not in the expression arrive as empty arrays (a null pointer from
@@ -17,13 +18,37 @@ wrapGpu(w::VectorType{T}, n, FT = Float64) where {T} = VectorType{T}(ptrToGpu(w.
 ftype(FT::Type, ::Symbol) = FT
 ftype(FT::NamedTuple, name::Symbol) = haskey(FT, name) ? FT[name] : FT.default
 
-function ptrToGpu(ptr::Ptr{Cvoid}, size, dType)
-	# inputs of absent operators arrive as empty NeoN vectors, i.e. a null pointer
-	ptr == C_NULL && return CuArray{dType}(undef, 0)
-	p = reinterpret(CuPtr{dType}, ptr)
-    arr = unsafe_wrap(CuArray, p, Int64(size); own=false)
-	return arr
+# The GPU NeoN's device pointers belong to, as a KernelAbstractions backend (CUDABackend, ROCBackend).
+# NeoN knows it from its Kokkos build and passes it on as JUNE_GPU, for which init.jl calls
+# select_gpu! once; without that (Julia alone) it is detected on first use. The vendor's methods of
+# gpu_backend, gpu_functional and ptrToGpu come from src/cuda.jl (NVIDIA) and ext/JuNeAMDGPUExt.jl
+# (AMD, loaded only with AMDGPU).
+const GPU = Ref{Any}(nothing)
+
+gpu_backend(::Val{V}) where {V} =
+    error("JuNe: no support for $V GPUs loaded" * (V === :amd ? " (load AMDGPU next to JuNe)" : ""))
+gpu_functional(::Val) = false
+
+function select_gpu!(vendor::Symbol)
+    backend = gpu_backend(Val(vendor))
+    gpu_functional(Val(vendor)) || error("JuNe: $vendor GPU selected, but there is no functional one")
+    GPU[] = backend
+    return backend
 end
+
+function detect_gpu()
+    found = [v for v in (:nvidia, :amd) if gpu_functional(Val(v))]
+    length(found) == 1 && return only(found)
+    error(isempty(found) ? "JuNe: no functional GPU (for AMD, load AMDGPU)" :
+          "JuNe: GPUs of several vendors are functional ($(join(found, ", "))): call JuNe.select_gpu!")
+end
+
+gpu() = GPU[] === nothing ? select_gpu!(detect_gpu()) : GPU[]
+
+# A device array around one of NeoN's raw device pointers, on the selected GPU. Inputs of absent
+# operators arrive as empty NeoN vectors, i.e. a null pointer: an empty array.
+ptrToGpu(ptr::Ptr{Cvoid}, size, dType) = ptrToGpu(gpu(), ptr, size, dType)
+ptrToGpu(backend, ptr::Ptr{Cvoid}, size, dType) = error("JuNe: no device arrays for $(typeof(backend))")
 
 function globalassemble_gpu(
     numInteriorFaces::Int32,
@@ -57,7 +82,7 @@ function globalassemble_gpu(
 	FT = Float64 # precision of the floating-point arrays behind the pointers: a type, or a NamedTuple name => type with a default
 )
 	boundaryFaces = numTotalFaces - numInteriorFaces
-	owner = ptrToGpu(_owner, numInteriorFaces, Int32)	
+	owner = ptrToGpu(_owner, numInteriorFaces, Int32)
 	neighbour = ptrToGpu(_neighbour, numInteriorFaces, Int32)
 	diagOffs = ptrToGpu(_diagOffs, numCells, UInt8)
 	ownOffs = ptrToGpu(_ownOffs, numInteriorFaces, UInt8)
@@ -80,7 +105,7 @@ function globalassemble_gpu(
 	bRhs= ptrToGpu(_bRhs, boundaryFaces*3, ftype(FT, :bRhs))
 	volumes= ptrToGpu(_volumes, numCells, ftype(FT, :volumes))
 	oldVectors= ptrToGpu(_oldVectors, numCells*3, ftype(FT, :oldVectors))
-	
+
 	dt = "$_dt"
     opstring2 = replace(opString, "DELTAT" => dt)
     opstring3 = replace(opstring2, "BDF2" => "BDF1")
@@ -98,7 +123,7 @@ function globalassemble_gpu(
 			vals,
 			RHS;
 			ndrange=numCells
-		)		
+		)
 		KernelAbstractions.synchronize(backend)
 	end
 	if !isnothing(spatials)
@@ -166,21 +191,21 @@ end
     @Const(owner),
 	@Const(neighbour),
     @Const(diagOffs),
-    @Const(ownOffs),    
+    @Const(ownOffs),
 	@Const(neiOffs),
     @Const(rowOffs),
     vals,
-    @Const(faceFlux),  
-    @Const(bfaceFlux),  
-    @Const(gamma),   
-    @Const(bgamma),   
+    @Const(faceFlux),
+    @Const(bfaceFlux),
+    @Const(gamma),
+    @Const(bgamma),
     @Const(deltaCoeffs),
     @Const(bdeltaCoeffs),
     @Const(magFaceArea),
     @Const(valueFractions),
     @Const(refValue),
     @Const(refGradient),
-    RHS,    
+    RHS,
     @Const(surfaceCells),
     bValues,
     bRhs,
@@ -189,20 +214,20 @@ end
 	z = zero(eltype(RHS)) # accumulators in the matrix type
 	iFace = @index(Global)
 
-	if iFace <= numInteriorFaces        
+	if iFace <= numInteriorFaces
 		iOwner = owner[iFace] + 1
 		iNeighbor = neighbour[iFace] + 1
 
         rowNeiStart = rowOffs[iNeighbor]
-      	
+
 		rowOwnStart = rowOffs[iOwner]
 
         valueUpper, valueLower = fused_pde(
-            readOrZero(faceFlux, iFace), 
-            readOrZero(gamma, iFace), 
-            deltaCoeffs[iFace], 
-            magFaceArea[iFace], 
-            z, 
+            readOrZero(faceFlux, iFace),
+            readOrZero(gamma, iFace),
+            deltaCoeffs[iFace],
+            magFaceArea[iFace],
+            z,
             z
         )
 
@@ -251,7 +276,7 @@ end
         relaxed_add!(RHS, own*3-2, valueRHSx)
         relaxed_add!(RHS, own*3-1, valueRHSy)
         relaxed_add!(RHS, own*3, valueRHSz)
-        
+
 		bRhs[bcfacei*3-2] += valueRHSx
         bRhs[bcfacei*3-1] += valueRHSy
         bRhs[bcfacei*3] += valueRHSz
@@ -433,7 +458,7 @@ end
 	diagIdx = (rowOffs[celli] + diagOffs[celli]) * ncomp(vals) + 1
 	pluseq!(vals, diagIdx, diagValue)
 	RHS[idx2D]   += rx
-	RHS[idx2D+1] += ry 
+	RHS[idx2D+1] += ry
 	RHS[idx2D+2] += rz
 end
 
@@ -473,7 +498,7 @@ end
 		magFaceArea[iFace],
 		z, z, z, z
 	)
-	
+
 	own = surfaceCells[bcfacei] + 1
 	vIdx = (rowOffs[own] + diagOffs[own]) * ncomp(vals) + 1
 	pluseq!(bValues, (bcfacei-1)*ncomp(bValues)+1, valueDiag)
@@ -522,7 +547,7 @@ function assemble_gpu(
 	FT = Float64 # precision of the floating-point arrays behind the pointers: a type, or a NamedTuple name => type with a default
 )
 	boundaryFaces = numTotalFaces - numInteriorFaces
-	owner = ptrToGpu(_owner, numInteriorFaces, Int32)	
+	owner = ptrToGpu(_owner, numInteriorFaces, Int32)
 	neighbour = ptrToGpu(_neighbour, numInteriorFaces, Int32)
 	diagOffs = ptrToGpu(_diagOffs, numCells, UInt8)
 	ownOffs = ptrToGpu(_ownOffs, numInteriorFaces, UInt8)
@@ -562,7 +587,7 @@ function assemble_gpu(
 			vals,
 			RHS;
 			ndrange=numCells
-		)		
+		)
 		KernelAbstractions.synchronize(backend)
 	end
 	if !isnothing(spatials)
@@ -789,12 +814,12 @@ end
     @Const(owner),
 	@Const(neighbour),
     @Const(diagOffs),
-    @Const(ownOffs),    
+    @Const(ownOffs),
 	@Const(neiOffs),
     @Const(rowOffs),
     vals,
-    @Const(faceFlux),  
-    @Const(gamma),   
+    @Const(faceFlux),
+    @Const(gamma),
     @Const(deltaCoeffs),
     @Const(magFaceArea),
 	@Const(fused_pde)
@@ -805,15 +830,15 @@ end
 	iNeighbor = neighbour[iFace] + 1
 
 	rowNeiStart = rowOffs[iNeighbor]
-	
+
 	rowOwnStart = rowOffs[iOwner]
 
 	valueUpper, valueLower = fused_pde(
-		readOrZero(faceFlux, iFace), 
-		readOrZero(gamma, iFace), 
-		deltaCoeffs[iFace], 
-		magFaceArea[iFace], 
-		z, 
+		readOrZero(faceFlux, iFace),
+		readOrZero(gamma, iFace),
+		deltaCoeffs[iFace],
+		magFaceArea[iFace],
+		z,
 		z
 	)
 
@@ -848,22 +873,26 @@ function warmup_gpu(op::String)
 	nCells, nInt, nB = Int32(2), Int32(1), Int32(1)
 	nTotal = nInt + nB
 	nnz = nCells + 2nInt
+	backend = gpu()
+	# device copies on the selected GPU
+	todev(x) = copyto!(KernelAbstractions.allocate(backend, eltype(x), length(x)), x)
+	dzeros(n) = KernelAbstractions.zeros(backend, Float64, n)
 	for T in (Vec3, Scalar)
 		nc = ncomp(T)
-		dev = Dict{Symbol,CuArray}(
-			:owner => CuArray(Int32[0]), :neighbour => CuArray(Int32[1]),
-			:diagOffs => CuArray(UInt8[0, 1]), :ownOffs => CuArray(UInt8[1]), :neiOffs => CuArray(UInt8[0]),
-			:rowOffs => CuArray(Int32[0, 2, 4]),
-			:vals => CUDA.zeros(Float64, nc * nnz),
-			:faceFlux => CuArray([0.5]), :bfaceFlux => CuArray([0.0]),
-			:gamma => CuArray([1.0]), :bgamma => CuArray([1.0]),
-			:deltaCoeffs => CuArray([1.0]), :bdeltaCoeffs => CuArray([2.0]),
-			:magFaceArea => CuArray(ones(nTotal)), :valueFractions => CuArray(ones(nTotal)),
-			:refValue => CUDA.zeros(Float64, 3nB), :refGradient => CUDA.zeros(Float64, 3nB),
-			:RHS => CUDA.zeros(Float64, 3nCells), :surfaceCells => CuArray(Int32[0]),
-			:bValues => CUDA.zeros(Float64, nc * nB), :bRhs => CUDA.zeros(Float64, 3nB),
-			:volumes => CuArray(ones(nCells)), :oldVectors => CUDA.zeros(Float64, 3nCells),
-			:batchSegments => CuArray(Int32[0, 1]), :batchFaces => CuArray(Int32[0]),
+		dev = Dict{Symbol,Any}(
+			:owner => todev(Int32[0]), :neighbour => todev(Int32[1]),
+			:diagOffs => todev(UInt8[0, 1]), :ownOffs => todev(UInt8[1]), :neiOffs => todev(UInt8[0]),
+			:rowOffs => todev(Int32[0, 2, 4]),
+			:vals => dzeros(nc * nnz),
+			:faceFlux => todev([0.5]), :bfaceFlux => todev([0.0]),
+			:gamma => todev([1.0]), :bgamma => todev([1.0]),
+			:deltaCoeffs => todev([1.0]), :bdeltaCoeffs => todev([2.0]),
+			:magFaceArea => todev(ones(nTotal)), :valueFractions => todev(ones(nTotal)),
+			:refValue => dzeros(3nB), :refGradient => dzeros(3nB),
+			:RHS => dzeros(3nCells), :surfaceCells => todev(Int32[0]),
+			:bValues => dzeros(nc * nB), :bRhs => dzeros(3nB),
+			:volumes => todev(ones(nCells)), :oldVectors => dzeros(3nCells),
+			:batchSegments => todev(Int32[0, 1]), :batchFaces => todev(Int32[0]),
 		)
 		ptr(k) = Ptr{Cvoid}(UInt(pointer(dev[k])))
 		# the matrix and boundary matrix arrive as NeoN hands them over: a VectorType around the pointer
@@ -877,8 +906,8 @@ function warmup_gpu(op::String)
 			assemble_gpu(faceArgs..., nCells, nTotal)
 			globalassemble_gpu(faceArgs..., nCells, nTotal)
 			assemble_batched_gpu(faceArgs..., batchArgs..., nCells, nTotal)
-			assemble_batched_cuda(faceArgs..., batchArgs..., nCells, nTotal)
-			CUDA.synchronize()
+			backend isa CUDABackend && assemble_batched_cuda(faceArgs..., batchArgs..., nCells, nTotal)
+			KernelAbstractions.synchronize(backend)
 		end
 	end
 	return nothing

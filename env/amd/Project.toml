@@ -1,0 +1,8 @@
+[deps]
+AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+JuNe = "64a5002a-5e2d-4182-be9a-6fa6f45952bb"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+ThreadPinning = "811555cd-349b-4f26-b7bc-1f208b848042"
+
+[sources]
+JuNe = {path = "../.."}
