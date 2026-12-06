@@ -4,5 +4,13 @@ JuNe = "64a5002a-5e2d-4182-be9a-6fa6f45952bb"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 ThreadPinning = "811555cd-349b-4f26-b7bc-1f208b848042"
 
-[sources]
-JuNe = {path = "../.."}
+[extras]
+ROCm_Runtime = "3129f4d2-de71-4ff3-9833-76037e3ea355"
+
+[sources.JuNe]
+path = "../.."
+
+# AMDGPU.jl takes the system ROCm (/opt/rocm), the one NeoN/Kokkos is built against: with its own
+# downloaded ROCm, two HIP runtimes meet in NeoN's process and HIP fails to start
+[preferences.ROCm_Runtime]
+local = "true"
