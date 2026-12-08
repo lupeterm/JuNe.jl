@@ -264,8 +264,8 @@ function cellBased_serial(
         for i in 1:numInternalFaces
             faceIdx = cellFacesValues[startIdx+i] + 1
             dVal, offDiagValue = spatials(
-                faceFlux[faceIdx],
-                gamma[faceIdx],
+                readOrZero(faceFlux, faceIdx),
+                readOrZero(gamma, faceIdx),
                 deltaCoeffs[faceIdx],
                 magFaceArea[faceIdx],
                 0.0,
@@ -299,7 +299,7 @@ function cellBased_serial(
     end
 
     faceBasedBoundary(
-        Int32(length(gamma)),
+        Int32(length(deltaCoeffs)),
         surfaceCells,
         diagOffs,
         rowOffs,
@@ -359,8 +359,8 @@ function cellBased_threaded(
         for i in 1:numInternalFaces
             faceIdx = cellFacesValues[startIdx+i] + 1
             dVal, offDiagValue = spatials(
-                faceFlux[faceIdx],
-                gamma[faceIdx],
+                readOrZero(faceFlux, faceIdx),
+                readOrZero(gamma, faceIdx),
                 deltaCoeffs[faceIdx],
                 magFaceArea[faceIdx],
                 0.0,
@@ -393,7 +393,7 @@ function cellBased_threaded(
     end
 
     faceBasedBoundary_threaded(
-        Int32(length(gamma)),
+        Int32(length(deltaCoeffs)),
         surfaceCells,
         diagOffs,
         rowOffs,
@@ -863,8 +863,8 @@ function faceBasedAll_(
         rowOwnStart = rowOffs[iOwner]
 
         valueUpper, valueLower = fused_pde(
-            faceFlux[iFace], 
-            gamma[iFace], 
+            readOrZero(faceFlux, iFace), 
+            readOrZero(gamma, iFace), 
             deltaCoeffs[iFace], 
             magFaceArea[iFace],
             0.0, 
@@ -886,17 +886,17 @@ function faceBasedAll_(
             pluseq!(vals, idx, ϕs)
         end
     end
-    for facei in numInteriorFaces+1:numInteriorFaces+length(bfaceFlux)
+    for facei in numInteriorFaces+1:numInteriorFaces+length(bdeltaCoeffs)
         bcfacei = facei - numInteriorFaces
         start = bcfacei * 3 - 2
         end_ = start + 2
         valueDiag, valueRHSx, valueRHSy, valueRHSz = fused_pde(
             refValue[start:end_],
             refGradient[start:end_],
-            bfaceFlux[bcfacei],
+            readOrZero(bfaceFlux, bcfacei),
             valueFractions[bcfacei],
             bdeltaCoeffs[bcfacei],
-            bgamma[bcfacei],
+            readOrZero(bgamma, bcfacei),
             magFaceArea[facei],
             0.0, 0.0, 0.0, 0.0
         )
@@ -948,8 +948,8 @@ function faceBasedAll_threaded(
         rowOwnStart = rowOffs[iOwner]
 
         valueUpper, valueLower = fused_pde(
-            faceFlux[iFace], 
-            gamma[iFace], 
+            readOrZero(faceFlux, iFace), 
+            readOrZero(gamma, iFace), 
             deltaCoeffs[iFace], 
             magFaceArea[iFace],
             0.0, 
@@ -971,17 +971,17 @@ function faceBasedAll_threaded(
             pluseq_atomic!(vals, idx, ϕs)
         end
     end
-    @batch for facei in numInteriorFaces+1:numInteriorFaces+length(bfaceFlux)
+    @batch for facei in numInteriorFaces+1:numInteriorFaces+length(bdeltaCoeffs)
         bcfacei = facei - numInteriorFaces
         start = bcfacei * 3 - 2
         end_ = start + 2
         valueDiag, valueRHSx, valueRHSy, valueRHSz = fused_pde(
             refValue[start:end_],
             refGradient[start:end_],
-            bfaceFlux[bcfacei],
+            readOrZero(bfaceFlux, bcfacei),
             valueFractions[bcfacei],
             bdeltaCoeffs[bcfacei],
-            bgamma[bcfacei],
+            readOrZero(bgamma, bcfacei),
             magFaceArea[facei],
             0.0, 0.0, 0.0, 0.0
         )
@@ -1026,7 +1026,7 @@ function globalfaceBasedAll_(
     bRhs::Vector{Float64}
 )
     numCells = length(rowOffs) - 1
-    numTotalFaces = numInteriorFaces + length(bfaceFlux)
+    numTotalFaces = numInteriorFaces + length(bdeltaCoeffs)
     bs = boundedScale(fused_pde)
     for iFace in 1:numTotalFaces
         if iFace <= numInteriorFaces
@@ -1037,8 +1037,8 @@ function globalfaceBasedAll_(
             rowOwnStart = rowOffs[iOwner]
 
             valueUpper, valueLower = fused_pde(
-                faceFlux[iFace], 
-                gamma[iFace], 
+                readOrZero(faceFlux, iFace), 
+                readOrZero(gamma, iFace), 
                 deltaCoeffs[iFace], 
                 magFaceArea[iFace],
                 0.0, 
@@ -1066,10 +1066,10 @@ function globalfaceBasedAll_(
             valueDiag, valueRHSx, valueRHSy, valueRHSz = fused_pde(
                 refValue[start:end_],
                 refGradient[start:end_],
-                bfaceFlux[bcfacei],
+                readOrZero(bfaceFlux, bcfacei),
                 valueFractions[bcfacei],
                 bdeltaCoeffs[bcfacei],
-                bgamma[bcfacei],
+                readOrZero(bgamma, bcfacei),
                 magFaceArea[iFace],
                 0.0, 0.0, 0.0, 0.0
             )
@@ -1113,7 +1113,7 @@ function globalfaceBased_threaded(
     bRhs::Vector{Float64}
 )
     numCells = length(rowOffs) - 1
-    numTotalFaces = numInteriorFaces + length(bfaceFlux)
+    numTotalFaces = numInteriorFaces + length(bdeltaCoeffs)
     bs = boundedScale(fused_pde)
     @batch for iFace in 1:numTotalFaces
         if iFace <= numInteriorFaces
@@ -1124,8 +1124,8 @@ function globalfaceBased_threaded(
         rowOwnStart = rowOffs[iOwner]
 
         valueUpper, valueLower = fused_pde(
-            faceFlux[iFace], 
-            gamma[iFace], 
+            readOrZero(faceFlux, iFace), 
+            readOrZero(gamma, iFace), 
             deltaCoeffs[iFace], 
             magFaceArea[iFace],
             0.0, 
@@ -1153,10 +1153,10 @@ function globalfaceBased_threaded(
             valueDiag, valueRHSx, valueRHSy, valueRHSz = fused_pde(
                 refValue[start:end_],
                 refGradient[start:end_],
-                bfaceFlux[bcfacei],
+                readOrZero(bfaceFlux, bcfacei),
                 valueFractions[bcfacei],
                 bdeltaCoeffs[bcfacei],
-                bgamma[bcfacei],
+                readOrZero(bgamma, bcfacei),
                 magFaceArea[iFace],
                 0.0, 0.0, 0.0, 0.0
             )
@@ -1202,8 +1202,8 @@ function faceBased(
         rowOwnStart = rowOffs[iOwner] + 1
 
         valueUpper, valueLower = fused_pde(
-            faceFlux[iFace], 
-            gamma[iFace], 
+            readOrZero(faceFlux, iFace), 
+            readOrZero(gamma, iFace), 
             deltaCoeffs[iFace], 
             magFaceArea[iFace],
             0.0, 
@@ -1277,17 +1277,17 @@ function faceBasedBoundary(
     bValues::VectorType,
     bRhs::Vector{Float64}
 )
-    for facei in numInteriorFaces+1:numInteriorFaces+length(bfaceFlux)
+    for facei in numInteriorFaces+1:numInteriorFaces+length(bdeltaCoeffs)
         bcfacei = facei - numInteriorFaces
         start = bcfacei * 3 - 2
         end_ = start + 2
         valueDiag, valueRHSx, valueRHSy, valueRHSz = spatialOperators(
             refValue[start:end_],
             refGradient[start:end_],
-            bfaceFlux[bcfacei],
+            readOrZero(bfaceFlux, bcfacei),
             valueFractions[bcfacei],
             bdeltaCoeffs[bcfacei],
-            bgamma[bcfacei],
+            readOrZero(bgamma, bcfacei),
             magFaceArea[facei],
             0.0, 0.0, 0.0, 0.0
         )
@@ -1324,17 +1324,17 @@ function faceBasedBoundary_threaded(
     bValues::VectorType,
     bRhs::Vector{Float64}
 )
-    @batch for facei in numInteriorFaces+1:numInteriorFaces+length(bfaceFlux)
+    @batch for facei in numInteriorFaces+1:numInteriorFaces+length(bdeltaCoeffs)
         bcfacei = facei - numInteriorFaces
         start = bcfacei * 3 - 2
         end_ = start + 2
         valueDiag, valueRHSx, valueRHSy, valueRHSz = spatialOperators(
             refValue[start:end_],
             refGradient[start:end_],
-            bfaceFlux[bcfacei],
+            readOrZero(bfaceFlux, bcfacei),
             valueFractions[bcfacei],
             bdeltaCoeffs[bcfacei],
-            bgamma[bcfacei],
+            readOrZero(bgamma, bcfacei),
             magFaceArea[facei],
             0.0, 0.0, 0.0, 0.0
         )
@@ -1471,8 +1471,8 @@ function batchedFaceBased_(
             rowNeiStart = rowOffs[iNeighbor]
             rowOwnStart = rowOffs[iOwner]
             valueUpper, valueLower = fused_pde(
-                faceFlux[iFace],
-                gamma[iFace],
+                readOrZero(faceFlux, iFace),
+                readOrZero(gamma, iFace),
                 deltaCoeffs[iFace],
                 magFaceArea[iFace],
                 0.0,
