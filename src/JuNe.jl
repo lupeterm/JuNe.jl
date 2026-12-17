@@ -68,7 +68,9 @@ function ddtloop_threaded(
 
         diagIdx = (rowOffs[celli] + diagOffs[celli]) * ncomp(vals) + 1
         pluseq!(vals, diagIdx, diagValue)
-        RHS[idx2D:idx2D+2] += [rx, ry, rz]
+        RHS[idx2D] += rx
+        RHS[idx2D+1] += ry
+        RHS[idx2D+2] += rz
     end
 end
 
@@ -85,7 +87,9 @@ function ddtloop(
     for celli in 1:nCells
         idx2D = (celli - 1) * 3 + 1
         diagValue, rx, ry, rz = temporals(
-            oldVectors[idx2D:idx2D+2],
+            oldVectors[idx2D],
+            oldVectors[idx2D+1],
+            oldVectors[idx2D+2],
             volumes[celli],
             0.0,
             0.0,
@@ -95,7 +99,9 @@ function ddtloop(
 
         diagIdx = (rowOffs[celli] + diagOffs[celli]) * ncomp(vals) + 1
         pluseq!(vals, diagIdx, diagValue)
-        RHS[idx2D:idx2D+2] += [rx, ry, rz]
+        RHS[idx2D] += rx
+        RHS[idx2D+1] += ry
+        RHS[idx2D+2] += rz
     end
 end
 
@@ -281,7 +287,9 @@ function cellBased_serial(
         dv, rx, ry, rz = 0.0, 0.0, 0.0, 0.0
         if length(oldVectors) > 0 # empty without a ddt operator
             dv, rx, ry, rz = temporals(
-                oldVectors[idx2D:idx2D+2],
+                oldVectors[idx2D],
+                oldVectors[idx2D+1],
+                oldVectors[idx2D+2],
                 volumes[celli],
                 0.0,
                 0.0,
@@ -295,7 +303,9 @@ function cellBased_serial(
         # pluseq!(vals, diagIdx, diagValue)
         pluseq!(vals, diagIdx, diagValue)
 
-        RHS[idx2D:idx2D+2] += [rx, ry, rz]
+        RHS[idx2D] += rx
+        RHS[idx2D+1] += ry
+        RHS[idx2D+2] += rz
     end
 
     faceBasedBoundary(
@@ -389,7 +399,9 @@ function cellBased_threaded(
 
         diagIdx = (rowOffs[celli] + diagOffs[celli]) * ncomp(vals) + 1
         pluseq!(vals, diagIdx, diagValue)
-        RHS[idx2D:idx2D+2] += [rx, ry, rz]
+        RHS[idx2D] += rx
+        RHS[idx2D+1] += ry
+        RHS[idx2D+2] += rz
     end
 
     faceBasedBoundary_threaded(
